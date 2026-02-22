@@ -1,0 +1,10 @@
+/.fleet
+/.idea
+/.nova
+/.vscode
+/.zed
+/certs
+acme.json
+CLAUDE.md
+.claude/claude.json
+PIVOT_PLAN.md

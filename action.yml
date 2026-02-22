@@ -1,0 +1,65 @@
+name: Pulspeed Performance Scan
+description: >
+  Scan a URL with Pulspeed (Google PageSpeed Insights + AI analysis)
+  and optionally fail the workflow if performance budgets are not met.
+
+branding:
+  icon: zap
+  color: green
+
+inputs:
+  api-key:
+    description: 'Pulspeed API token (store in GitHub Secrets)'
+    required: true
+
+  url:
+    description: 'URL to scan (e.g. https://staging.example.com)'
+    required: true
+
+  strategy:
+    description: 'Scan strategy: mobile or desktop'
+    required: false
+    default: 'mobile'
+
+  budget-score:
+    description: >
+      Minimum acceptable performance score (0–100).
+      The step fails if the score is below this value.
+      Set to 0 to disable.
+    required: false
+    default: '0'
+
+  fail-on-regression:
+    description: >
+      Fail if the performance score dropped by more than this many points
+      compared to the previous scan of the same URL.
+      Set to 0 to disable.
+    required: false
+    default: '0'
+
+  base-url:
+    description: 'Pulspeed API base URL (override for self-hosted)'
+    required: false
+    default: 'https://pulspeed.ai/api/v2'
+
+outputs:
+  performance-score:
+    description: 'Performance score (0–100)'
+  fcp:
+    description: 'First Contentful Paint in ms'
+  lcp:
+    description: 'Largest Contentful Paint in ms'
+  tbt:
+    description: 'Total Blocking Time in ms'
+  ttfb:
+    description: 'Time to First Byte in ms'
+  cls:
+    description: 'Cumulative Layout Shift'
+  snapshot-id:
+    description: 'Pulspeed snapshot ID'
+  site-id:
+    description: 'Pulspeed site ID'
+
+runs:
+  using: node20
+  main: index.js
