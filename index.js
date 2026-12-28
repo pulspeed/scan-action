@@ -1,12 +1,17 @@
 // @ts-check
-// Pulspeed GitHub Action — zero external dependencies, Node 20 built-in fetch
+// Pulspeed GitHub Action — zero external dependencies, built-in fetch
 'use strict';
 
 // ── Minimal @actions/core implementation ────────────────────────────────────
 const fs = require('fs');
+const { setTimeout: sleep } = require('timers/promises');
+
+const POLL_INTERVAL_MS = 5_000;
+const SCAN_TIMEOUT_MS = 10 * 60_000;
 
 function getInput(name) {
-  return (process.env[`INPUT_${name.toUpperCase().replace(/-/g, '_')}`] || '').trim();
+  // The runner keeps hyphens in the name: `api-key` arrives as INPUT_API-KEY.
+  return (process.env[`INPUT_${name.toUpperCase()}`] || '').trim();
 }
 
 function setOutput(name, value) {
@@ -19,7 +24,6 @@ function setOutput(name, value) {
 }
 
 function info(msg)    { console.log(msg); }
-function warning(msg) { console.log(`::warning::${msg}`); }
 function setFailed(msg) {
   console.error(`::error::${msg}`);
   process.exit(1);
@@ -46,37 +50,37 @@ async function run() {
     'Accept': 'application/json',
   };
 
-  // ── 1. Trigger synchronous scan ──────────────────────────────────────────
+  async function api(path, options = {}) {
+    // Resolved against base-url, so '../v1/…' reaches the v1 endpoints of the same host.
+    const res = await fetch(new URL(path, `${baseUrl}/`), { ...options, headers });
+    if (!res.ok) throw new Error(`Pulspeed API error ${res.status}: ${await res.text()}`);
+    return (await res.json()).data;
+  }
+
+  // ── 1. Run the scan ──────────────────────────────────────────────────────
   info(`⚡ Scanning ${url} (${strategy})…`);
 
-  let scanResp;
-  try {
-    const res = await fetch(`${baseUrl}/scan`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ url, strategy, wait: true }),
-    });
-
-    if (!res.ok) {
-      const body = await res.text();
-      setFailed(`Pulspeed API error ${res.status}: ${body}`);
-      return;
-    }
-    scanResp = await res.json();
-  } catch (err) {
-    setFailed(`Network error calling Pulspeed API: ${err.message}`);
-    return;
+  // Not `wait: true`: a slow page takes minutes, longer than the server keeps a request open.
+  let job = await api('scan', {
+    method: 'POST',
+    body: JSON.stringify({ url, strategy, wait: false }),
+  });
+  const deadline = Date.now() + SCAN_TIMEOUT_MS;
+  while (job.status !== 'done') {
+    if (job.status === 'failed') throw new Error(`Scan failed: ${job.error_message}`);
+    if (Date.now() > deadline) throw new Error('Scan did not finish within 10 minutes.');
+    await sleep(POLL_INTERVAL_MS);
+    job = await api(`scan-jobs/${job.id}`);
   }
 
-  const snapshot = scanResp.data;
-  if (!snapshot) {
-    setFailed('Unexpected response from Pulspeed API: no data field.');
-    return;
-  }
+  // Newest first. Mobile and desktop scores are not comparable, so only the same strategy counts.
+  const siteId = job.site_id;
+  const [snapshot, previous] = (await api(`../v1/sites/${siteId}/snapshots`))
+    .filter(s => s.strategy === strategy);
+  if (!snapshot) throw new Error('Pulspeed API returned no result for this scan.');
 
-  const score   = snapshot.performance_score ?? null;
-  const metrics = snapshot.metrics ?? {};
-  const siteId  = scanResp.meta?.site_id ?? snapshot.site_id ?? '';
+  const score   = toPercent(snapshot.performance_score);
+  const metrics = snapshot.metrics;
 
   // ── 2. Set outputs ────────────────────────────────────────────────────────
   if (score !== null)       setOutput('performance-score', String(score));
@@ -85,8 +89,8 @@ async function run() {
   if (metrics.tbt != null)  setOutput('tbt',  String(metrics.tbt));
   if (metrics.ttfb != null) setOutput('ttfb', String(metrics.ttfb));
   if (metrics.cls != null)  setOutput('cls',  String(metrics.cls));
-  if (snapshot.id)          setOutput('snapshot-id', String(snapshot.id));
-  if (siteId)               setOutput('site-id', String(siteId));
+  setOutput('snapshot-id', String(snapshot.id));
+  setOutput('site-id', String(siteId));
 
   // ── 3. Print summary ──────────────────────────────────────────────────────
   startGroup('Pulspeed Results');
@@ -101,11 +105,9 @@ async function run() {
   info(`  TBT:  ${fmtMs(metrics.tbt)}`);
   info(`  TTFB: ${fmtMs(metrics.ttfb)}`);
   info(`  CLS:  ${metrics.cls != null ? metrics.cls.toFixed(3) : 'N/A'}`);
-  if (snapshot.id) {
-    info('');
-    info(`Snapshot ID: ${snapshot.id}  |  Site ID: ${siteId}`);
-    info(`Details: https://pulspeed.ai/sites/${siteId}`);
-  }
+  info('');
+  info(`Snapshot ID: ${snapshot.id}  |  Site ID: ${siteId}`);
+  info(`Details: https://pulspeed.ai/sites`);
   endGroup();
 
   // ── 4. Write GitHub Actions Job Summary ──────────────────────────────────
@@ -124,7 +126,7 @@ async function run() {
       `| TTFB | ${fmtMs(metrics.ttfb)} |`,
       `| CLS | ${metrics.cls != null ? metrics.cls.toFixed(3) : 'N/A'} |`,
       '',
-      `Strategy: \`${strategy}\` | [View full report](https://pulspeed.ai/sites/${siteId})`,
+      `Strategy: \`${strategy}\` | [View full report](https://pulspeed.ai/sites)`,
     ].join('\n');
     fs.appendFileSync(summaryFile, summaryMd + '\n');
   }
@@ -133,7 +135,7 @@ async function run() {
   if (budgetScore > 0 && score !== null && score < budgetScore) {
     setFailed(
       `Performance score ${score}/100 is below the budget of ${budgetScore}. ` +
-      `Check the full report: https://pulspeed.ai/sites/${siteId}`
+      `Check the full report: https://pulspeed.ai/sites`
     );
     return;
   }
@@ -143,41 +145,26 @@ async function run() {
   }
 
   // ── 6. Regression check ───────────────────────────────────────────────────
-  if (failRegression > 0 && siteId) {
-    let previousScore = null;
-
-    try {
-      const metRes = await fetch(
-        `${baseUrl}/metrics?url=${encodeURIComponent(url)}&period=7d`,
-        { headers }
+  const previousScore = toPercent(previous?.performance_score);
+  if (failRegression > 0 && previousScore !== null && score !== null) {
+    const drop = previousScore - score;
+    if (drop >= failRegression) {
+      setFailed(
+        `Performance regression detected: score dropped ${drop} points ` +
+        `(${previousScore} → ${score}), the threshold is ${failRegression}. ` +
+        `Check: https://pulspeed.ai/sites`
       );
-      if (metRes.ok) {
-        const metData = await metRes.json();
-        const history = metData.data?.history ?? [];
-        // history is newest-first; index 0 = current, index 1 = previous
-        if (history.length >= 2) {
-          previousScore = history[1]?.performance_score ?? null;
-        }
-      }
-    } catch {
-      warning('Could not fetch metrics history for regression check.');
+      return;
     }
-
-    if (previousScore !== null && score !== null) {
-      const drop = previousScore - score;
-      if (drop >= failRegression) {
-        setFailed(
-          `Performance regression detected: score dropped ${drop.toFixed(1)} points ` +
-          `(${previousScore} → ${score}), exceeding the threshold of ${failRegression}. ` +
-          `Check: https://pulspeed.ai/sites/${siteId}`
-        );
-        return;
-      }
-      info(`✅ No significant regression (${previousScore} → ${score}, drop: ${drop.toFixed(1)} pts).`);
-    }
+    info(`✅ No significant regression (${previousScore} → ${score}).`);
   }
 
   info('✅ Pulspeed scan completed successfully.');
+}
+
+// The API returns the score as 0–1.
+function toPercent(score) {
+  return score == null ? null : Math.round(score * 100);
 }
 
 function fmtMs(value) {
@@ -185,4 +172,4 @@ function fmtMs(value) {
   return value < 1000 ? `${Math.round(value)}ms` : `${(value / 1000).toFixed(2)}s`;
 }
 
-run().catch(err => setFailed(`Unexpected error: ${err.message}`));
+run().catch(err => setFailed(err.message));

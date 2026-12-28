@@ -1,7 +1,5 @@
 name: Pulspeed Performance Scan
-description: >
-  Scan a URL with Pulspeed (Google PageSpeed Insights + AI analysis)
-  and optionally fail the workflow if performance budgets are not met.
+description: 'Scan a URL with Google PageSpeed and fail the workflow if the performance budget is not met.'
 
 branding:
   icon: zap
@@ -31,8 +29,8 @@ inputs:
 
   fail-on-regression:
     description: >
-      Fail if the performance score dropped by more than this many points
-      compared to the previous scan of the same URL.
+      Fail if the performance score dropped by at least this many points
+      compared to the previous scan of the same URL with the same strategy.
       Set to 0 to disable.
     required: false
     default: '0'
@@ -61,5 +59,5 @@ outputs:
     description: 'Pulspeed site ID'
 
 runs:
-  using: node20
+  using: node24
   main: index.js
