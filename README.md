@@ -126,6 +126,8 @@ jobs:
 2. Create a token on the [API tokens](https://pulspeed.ai/api-tokens) page with the `scan:write` and `metrics:read` scopes
 3. Add it to your GitHub repository secrets as `PULSPEED_API_KEY`
 
+The first run adds the URL to your Pulspeed sites with a daily scan. Daily scans count towards your monthly limit; you can switch the site to weekly on Pulspeed.
+
 ## License
 
 [MIT](LICENSE) © [Pulspeed](https://pulspeed.ai)
