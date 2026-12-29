@@ -14,7 +14,7 @@ const snapshot = (id, score, strategy = 'mobile') => ({
 });
 
 // Runs the action the way the GitHub runner does, against a fake Pulspeed API.
-async function runAction(inputs, { snapshots = [], job = { status: 'done' } }) {
+async function runAction(inputs, { snapshots = [], job = { status: 'done' }, failures = [] }) {
   const requests = [];
   const server = http.createServer((req, res) => {
     requests.push(`${req.method} ${req.url} ${req.headers.authorization}`);
@@ -23,6 +23,8 @@ async function runAction(inputs, { snapshots = [], job = { status: 'done' } }) {
       'GET /api/v1/sites/3/snapshots': snapshots,
     };
     const data = routes[`${req.method} ${req.url}`];
+    const failure = failures.shift();
+    if (failure) return res.writeHead(failure).end('unavailable');
     res.writeHead(data ? 200 : 404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ data }));
   });
@@ -77,4 +79,19 @@ test('fails with the reason when the scan fails', async () => {
 
   assert.strictEqual(result.code, 1);
   assert.match(result.log, /Monthly scan limit reached/);
+});
+
+test('retries while the API is briefly unavailable', async () => {
+  const result = await runAction({}, { snapshots: [snapshot(2, 0.87)], failures: [404, 502] });
+
+  assert.strictEqual(result.code, 0, result.log);
+  assert.strictEqual(result.requests.length, 4);
+});
+
+test('does not retry a rejected api key', async () => {
+  const result = await runAction({}, { failures: [401] });
+
+  assert.strictEqual(result.code, 1);
+  assert.match(result.log, /API error 401/);
+  assert.strictEqual(result.requests.length, 1);
 });

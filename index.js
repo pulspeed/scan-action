@@ -9,6 +9,10 @@ const { setTimeout: sleep } = require('timers/promises');
 const POLL_INTERVAL_MS = 5_000;
 const SCAN_TIMEOUT_MS = 10 * 60_000;
 
+// What the proxy answers while Pulspeed restarts. The request has not reached the app, so it is safe to repeat.
+const UNAVAILABLE = [404, 502, 503];
+const MAX_ATTEMPTS = 12;
+
 function getInput(name) {
   // The runner keeps hyphens in the name: `api-key` arrives as INPUT_API-KEY.
   return (process.env[`INPUT_${name.toUpperCase()}`] || '').trim();
@@ -50,9 +54,13 @@ async function run() {
     'Accept': 'application/json',
   };
 
-  async function api(path, options = {}) {
+  async function api(path, options = {}, attempt = 1) {
     // Resolved against base-url, so '../v1/…' reaches the v1 endpoints of the same host.
     const res = await fetch(new URL(path, `${baseUrl}/`), { ...options, headers });
+    if (UNAVAILABLE.includes(res.status) && attempt < MAX_ATTEMPTS) {
+      await sleep(POLL_INTERVAL_MS);
+      return api(path, options, attempt + 1);
+    }
     if (!res.ok) throw new Error(`Pulspeed API error ${res.status}: ${await res.text()}`);
     return (await res.json()).data;
   }
