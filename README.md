@@ -16,11 +16,11 @@ Run a [Pulspeed](https://pulspeed.ai) performance scan in CI/CD and optionally *
 
 | Input | Required | Default | Description |
 |-------|----------|---------|-------------|
-| `api-key` | ✓ | — | Pulspeed API token ([get one](https://pulspeed.ai/settings)) |
+| `api-key` | ✓ | — | Pulspeed API token ([get one](https://pulspeed.ai/api-tokens)) |
 | `url` | ✓ | — | URL to scan |
 | `strategy` | — | `mobile` | `mobile` or `desktop` |
 | `budget-score` | — | `0` | Fail if score < this value. `0` = disabled |
-| `fail-on-regression` | — | `0` | Fail if score dropped ≥ N points vs previous scan. `0` = disabled |
+| `fail-on-regression` | — | `0` | Fail if score dropped ≥ N points vs the previous scan with the same strategy. `0` = disabled |
 | `base-url` | — | `https://pulspeed.ai/api/v2` | Override for self-hosted |
 
 ## Outputs
@@ -123,9 +123,9 @@ jobs:
 ## Setup
 
 1. Create a Pulspeed account at [pulspeed.ai](https://pulspeed.ai)
-2. Go to **Settings → API Tokens** and create a token
+2. Create a token on the [API tokens](https://pulspeed.ai/api-tokens) page with the `scan:write` and `metrics:read` scopes
 3. Add it to your GitHub repository secrets as `PULSPEED_API_KEY`
 
 ## License
 
-MIT © [Pulspeed](https://pulspeed.ai)
+[MIT](LICENSE) © [Pulspeed](https://pulspeed.ai)
